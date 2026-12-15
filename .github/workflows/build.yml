@@ -23,7 +23,7 @@ jobs:
           git clone --depth 1 --branch froyo-release "$H/platform/packages/apps/DeskClock" dc
           mkdir -p app/src/main/java app/src/stubs/java/com/android/internal
           cp dc/AndroidManifest.xml app/src/main/ && cp -rn dc/src/* app/src/main/java/ && cp -r dc/res app/src/main/res
-          find app/src/main/res -type f ! -name "*.xml" ! -name "*.png" ! -name "*.jpg" ! -name "*.ogg" ! -name "*.mp3" -delete
+          mv app/src/main/res/anim/undim.html app/src/main/res/anim/undim.xml
           find app/src/main/res -name "*.xml" -exec sed -i -E 's|apk/res/com.android.deskclock|apk/res-auto|g; s/@\+(drawable|color|dimen|string|style|anim|array|bool|integer)\//@\1\//g' {} +
           sed -i -E 's/android:sharedUserId="[^"]+"//g; s/android:authorities="[^"]+"/android:authorities="com.android.deskclock.froyo"/g; /<permission /,/\/>/d' app/src/main/AndroidManifest.xml
           find app/src/main/java -name "*.java" -exec sed -i 's/com\.android\.deskclock/com.android.deskclock.froyo/g; s/package com\.android\.deskclock\.froyo;/package com.android.deskclock;/g; s/import com\.android\.deskclock\.froyo\./import com.android.deskclock./g' {} +
