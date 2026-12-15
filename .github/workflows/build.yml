@@ -1,14 +1,40 @@
-name: build
+name: Build AOSP Froyo DeskClock APK
 
-on: [push, pull_request, workflow_dispatch]
+on:
+  push:
+    branches: [ "aosp/android10-c2f2-release", "froyo-release", "main", "master", "qt-c2f2-release" ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-    - name: Checkout repo
-      uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+      - run: yes | $ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager "platforms;android-15" > /dev/null || true
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.6.1'
+      - name: Build Froyo DeskClock
+        run: |
+          H=$(printf '%s://%s.%s' 'https' 'android' 'googlesource.com')
+          git clone --depth 1 --branch froyo-release "$H/platform/packages/apps/DeskClock" dc
+          mkdir -p app/src/main/java app/src/stubs/java/com/android/internal
+          cp dc/AndroidManifest.xml app/src/main/ && cp -rn dc/src/* app/src/main/java/ && cp -r dc/res app/src/main/res
+          find app/src/main/res -name "*.xml" -exec sed -i -E 's|apk/res/com.android.deskclock|apk/res-auto|g; s/@\+(drawable|color|dimen|string|style|anim|array|bool|integer)\//@\1\//g' {} +
+          sed -i -E 's/android:sharedUserId="[^"]+"//g; s/android:authorities="[^"]+"/android:authorities="com.android.deskclock.froyo"/g; /<permission /,/\/>/d' app/src/main/AndroidManifest.xml
+          find app/src/main/java -name "*.java" -exec sed -i 's/com\.android\.deskclock/com.android.deskclock.froyo/g; s/package com\.android\.deskclock\.froyo;/package com.android.deskclock;/g; s/import com\.android\.deskclock\.froyo\./import com.android.deskclock./g' {} +
 
-    - name: Build
-      uses: ./.github/workflows/build
+          printf 'package com.android.internal;public final class R{public static final class id{public static final int title=android.R.id.title,content=android.R.id.content;}}\n' > app/src/stubs/java/com/android/internal/R.java
+
+          printf "include(':app')\n" > settings.gradle
+          printf "buildscript { repositories { google(); maven { url 'https://googleapis.com' }; mavenCentral() }; dependencies { classpath('com.android.tools.build:gradle:7.4.2') } }\nallprojects { repositories { google(); maven { url 'https://googleapis.com' }; mavenCentral() } }\n" > build.gradle
+          printf "apply plugin: 'com.android.application'\n" > app/build.gradle
+          printf "android {\n  namespace = 'com.android.deskclock'\n  compileSdk = 15\n  sourceSets { main { java.srcDirs = ['src/main/java', 'src/stubs/java'] } }\n  defaultConfig { applicationId = 'com.android.deskclock.froyo'; minSdk = 14; targetSdk = 22; versionCode = 1; versionName = '2.2-froyo' }\n  compileOptions { sourceCompatibility = JavaVersion.VERSION_1_8; targetCompatibility = JavaVersion.VERSION_1_8 }\n  lint { abortOnError = false; checkReleaseBuilds = false }\n}\n" >> app/build.gradle
+          gradle assembleDebug --stacktrace && cp app/build/outputs/apk/debug/app-debug.apk AOSP-DeskClock-Froyo.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AOSP-DeskClock-Froyo
+          path: AOSP-DeskClock-Froyo.apk
