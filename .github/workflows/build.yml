@@ -22,6 +22,7 @@ jobs:
           H=$(printf '%s://%s.%s' 'https' 'android' 'googlesource.com')
           git clone --depth 1 --branch froyo-release "$H/platform/packages/apps/DeskClock" dc
           mkdir -p app/src/main/java app/src/stubs/java/com/android/internal
+          rm -f app/src/main/res/anim/undim.html
           cp dc/AndroidManifest.xml app/src/main/ && cp -rn dc/src/* app/src/main/java/ && cp -r dc/res app/src/main/res
           find app/src/main/res -name "*.xml" -exec sed -i -E 's|apk/res/com.android.deskclock|apk/res-auto|g; s/@\+(drawable|color|dimen|string|style|anim|array|bool|integer)\//@\1\//g' {} +
           sed -i -E 's/android:sharedUserId="[^"]+"//g; s/android:authorities="[^"]+"/android:authorities="com.android.deskclock.froyo"/g; /<permission /,/\/>/d' app/src/main/AndroidManifest.xml
