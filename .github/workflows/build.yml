@@ -6,73 +6,58 @@ on:
 jobs:
   build:
     runs-on: ubuntu-22.04
-    container:
       image: ubuntu:14.04
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v3
+        uses: actions/checkout@v4
 
-      - name: Free up disk space
+      - name: Build Froyo inside Ubuntu 14.04 Docker
         run: |
-          df -h /
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/workspace" \
+            -w /workspace \
+            ubuntu:14.04 bash -c '
+              set -e
+              dpkg --add-architecture i386
+              apt-get update
+              apt-get install -y --no-install-recommends \
+                ca-certificates curl git-core gnupg flex bison gperf \
+                build-essential zip unzip zlib1g-dev gcc-4.4 g++-4.4 \
+                gcc-4.4-multilib g++-4.4-multilib libc6-dev-i386 \
+                lib32ncurses5-dev x11proto-core-dev libx11-dev \
+                lib32readline-gplv2-dev lib32z1-dev libgl1-mesa-dev \
+                tofrodos python-markdown libxml2-utils xsltproc \
+                python2.7 wget make
+              update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-4.4 100
+              update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-4.4 100
+              ln -sf /usr/bin/python2.7 /usr/bin/python
 
-      - name: Install legacy Froyo build dependencies
-        run: |
-          dpkg --add-architecture i386
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates curl git-core gnupg flex bison gperf \
-            build-essential zip unzip zlib1g-dev gcc-4.4 g++-4.4 \
-            gcc-4.4-multilib g++-4.4-multilib libc6-dev-i386 \
-            lib32ncurses5-dev x11proto-core-dev libx11-dev \
-            lib32readline-gplv2-dev lib32z1-dev libgl1-mesa-dev \
-            tofrodos python-markdown libxml2-utils xsltproc \
-            python2.7 wget make
-          update-alternatives --install /usr/bin/gcc gcc /usr/bin/gcc-4.4 100
-          update-alternatives --install /usr/bin/g++ g++ /usr/bin/g++-4.4 100
-          ln -sf /usr/bin/python2.7 /usr/bin/python
+              cd /tmp
+              wget -q https://gnu.org
+              tar -xzf make-3.81.tar.gz && cd make-3.81
+              ./configure --prefix=/usr/local && make -j$(nproc) && make install
 
-      - name: Install GNU Make 3.81
-        run: |
-          cd /tmp
-          wget -q https://gnu.org
-          tar -xzf make-3.81.tar.gz && cd make-3.81
-          ./configure --prefix=/usr/local
-          make -j$(nproc) && make install
-          make --version | head -n 1
+              mkdir -p /opt/jdk && cd /opt/jdk
+              if [ -f "/workspace/jdk-1_5_0_22-linux-i586.bin" ]; then
+                cp "/workspace/jdk-1_5_0_22-linux-i586.bin" jdk5.bin
+              else
+                wget -q -O jdk5.bin "https://archive.org"
+              fi
+              chmod +x jdk5.bin && yes | ./jdk5.bin >/dev/null
+              export JAVA_HOME=/opt/jdk/jdk1.5.0_22
+              export PATH=/usr/local/bin:$JAVA_HOME/bin:$PATH
 
-      - name: Install JDK 5 (1.5.0_22)
-        run: |
-          mkdir -p /opt/jdk && cd /opt/jdk
-          if [ -f "$GITHUB_WORKSPACE/jdk-1_5_0_22-linux-i586.bin" ]; then
-            cp "$GITHUB_WORKSPACE/jdk-1_5_0_22-linux-i586.bin" jdk5.bin
-          else
-            wget -q -O jdk5.bin "https://archive.org"
-          fi
-          chmod +x jdk5.bin
-          yes | ./jdk5.bin >/dev/null
-          ln -sf /opt/jdk/jdk1.5.0_22/bin/java /usr/local/bin/java
-          ln -sf /opt/jdk/jdk1.5.0_22/bin/javac /usr/local/bin/javac
-          ln -sf /opt/jdk/jdk1.5.0_22/bin/jar /usr/local/bin/jar
-          ln -sf /opt/jdk/jdk1.5.0_22/bin/javadoc /usr/local/bin/javadoc
-          java -version
+              mkdir -p /build/froyo && cd /build/froyo
+              git config --global user.name "Builder"
+              git config --global user.email "builder@example.com"
+              curl -s https://googleapis.com > /usr/local/bin/repo
+              chmod a+x /usr/local/bin/repo
+              touch ~/.netrc && chmod 600 ~/.netrc
+              repo init -u https://googlesource.com -b android-2.2.3_r2.1 --depth=1
+              repo sync -j4 --no-clone-bundle --no-tags --current-branch
 
-      - name: Shallow-sync Android 2.2.3 Froyo AOSP
-        run: |
-          mkdir -p /build/froyo && cd /build/froyo
-          git config --global user.name "Builder"
-          git config --global user.email "builder@example.com"
-          curl -s https://googleapis.com > /usr/local/bin/repo
-          chmod a+x /usr/local/bin/repo
-          touch ~/.netrc && chmod 600 ~/.netrc
-          repo init -u https://googlesource.com -b android-2.2.3_r2.1 --depth=1
-          repo sync -j4 --no-clone-bundle --no-tags --current-branch
-
-      - name: Configure Galaxy Y (totoro) Device Tree & ARMv6+VFP
-        run: |
-          cd /build/froyo
-          cat << 'EOF' > build/core/combo/arch/arm/armv6-vfp.mk
+              cat << "EOF" > build/core/combo/arch/arm/armv6-vfp.mk
           ARCH_ARM_HAVE_THUMB_SUPPORT     := false
           ARCH_ARM_HAVE_FAST_INTERWORKING := true
           ARCH_ARM_HAVE_64BIT_DATA        := true
@@ -80,24 +65,16 @@ jobs:
           ARCH_ARM_HAVE_CLZ               := true
           ARCH_ARM_HAVE_FFS               := true
           ARCH_ARM_HAVE_VFP               := true
-
-          arch_variant_cflags := \
-              -march=armv6j \
-              -mtune=arm1136jf-s \
-              -marm \
-              -mfloat-abi=softfp \
-              -mfpu=vfp
-
+          arch_variant_cflags := -march=armv6j -mtune=arm1136jf-s -marm -mfloat-abi=softfp -mfpu=vfp
           arch_variant_ldflags :=
           EOF
 
-          mkdir -p device/samsung
-          git clone --depth=1 https://github.com device/samsung/totoro
-          mv device/samsung/totoro/Android.mk device/samsung/totoro/AndroidBoard.mk
+              mkdir -p device/samsung
+              git clone --depth=1 https://github.com device/samsung/totoro
+              mv device/samsung/totoro/Android.mk device/samsung/totoro/AndroidBoard.mk
 
-          cat << 'EOF' > device/samsung/totoro/BoardConfig.mk
+              cat << "EOF" > device/samsung/totoro/BoardConfig.mk
           LOCAL_PATH := $(call my-dir)
-
           TARGET_BOARD_PLATFORM := bcm21553
           TARGET_ARCH := arm
           TARGET_ARCH_VARIANT := armv6-vfp
@@ -106,47 +83,37 @@ jobs:
           TARGET_ARCH_VARIANT_FPU := vfp
           TARGET_ARCH_VARIANT_CPU := arm1136jf-s
           ARCH_ARM_HAVE_TLS_REGISTER := true
-
           TARGET_NO_BOOTLOADER := true
           TARGET_NO_RADIOIMAGE := true
           BOARD_KERNEL_BASE := 0x81600000
           BOARD_KERNEL_PAGESIZE := 4096
           TARGET_PREBUILT_KERNEL := device/samsung/totoro/prebuilt/kernel
-
           TARGET_USERIMAGES_USE_EXT4 := true
           BOARD_BOOTIMAGE_PARTITION_SIZE := 5242880
           BOARD_RECOVERYIMAGE_PARTITION_SIZE := 5242880
           BOARD_SYSTEMIMAGE_PARTITION_SIZE := 241172480
           BOARD_USERDATAIMAGE_PARTITION_SIZE := 206831616
           BOARD_FLASH_BLOCK_SIZE := 131072
-
           BOARD_USES_GENERIC_AUDIO := true
           USE_CAMERA_STUB := true
-
           BOARD_WPA_SUPPLICANT_DRIVER := WEXT
           WPA_SUPPLICANT_VERSION := VER_0_6_X
           BOARD_WLAN_DEVICE := bcm4330
-
           BOARD_HAVE_BLUETOOTH := true
           BOARD_HAVE_BLUETOOTH_BCM := true
           EOF
 
-          cat << 'EOF' > device/samsung/totoro/full_totoro.mk
+              cat << "EOF" > device/samsung/totoro/full_totoro.mk
           $(call inherit-product, $(SRC_TARGET_DIR)/product/languages_full.mk)
           $(call inherit-product, $(SRC_TARGET_DIR)/product/generic.mk)
-
           PRODUCT_NAME := full_totoro
           PRODUCT_BRAND := samsung
           PRODUCT_DEVICE := totoro
           PRODUCT_MODEL := GT-S5360
           PRODUCT_MANUFACTURER := Samsung
-
           DEVICE_PACKAGE_OVERLAYS += device/samsung/totoro/overlay
-
           PRODUCT_LOCALES += ldpi mdpi
-          PRODUCT_PROPERTY_OVERRIDES += \
-              ro.sf.lcd_density=120
-
+          PRODUCT_PROPERTY_OVERRIDES += ro.sf.lcd_density=120
           PRODUCT_COPY_FILES += \
               device/samsung/totoro/prebuilt/kernel:kernel \
               device/samsung/totoro/prebuilt/root/fsr.ko:root/fsr.ko \
@@ -159,23 +126,17 @@ jobs:
               device/samsung/totoro/ramdisk/init.bcm21553.rc:root/init.bcm21553.rc
           EOF
 
-          cat << 'EOF' > device/samsung/totoro/vendorsetup.sh
+              cat << "EOF" > device/samsung/totoro/vendorsetup.sh
           add_lunch_combo full_totoro-eng
           add_lunch_combo full_totoro-userdebug
           EOF
 
-      - name: Compile boot.img and system.img
-        run: |
-          export JAVA_HOME=/opt/jdk/jdk1.5.0_22
-          export PATH=/usr/local/bin:$JAVA_HOME/bin:$PATH
-          cd /build/froyo
-          source build/envsetup.sh
-          lunch full_totoro-eng
-          make -j$(nproc) bootimage systemimage
-          mkdir -p "$GITHUB_WORKSPACE/output"
-          cp out/target/product/totoro/boot.img "$GITHUB_WORKSPACE/output/"
-          cp out/target/product/totoro/system.img "$GITHUB_WORKSPACE/output/"
-          ls -lh "$GITHUB_WORKSPACE/output/"
+              source build/envsetup.sh
+              lunch full_totoro-eng
+              make -j$(nproc) bootimage systemimage
+              mkdir -p /workspace/output
+              cp out/target/product/totoro/boot.img out/target/product/totoro/system.img /workspace/output/
+            '
 
       - name: Upload boot.img and system.img artifacts
         uses: actions/upload-artifact@v4
