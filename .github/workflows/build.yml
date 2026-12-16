@@ -178,7 +178,7 @@ jobs:
           ls -lh "$GITHUB_WORKSPACE/output/"
 
       - name: Upload boot.img and system.img artifacts
-        uses: actions/upload-artifact@v3
+        uses: actions/upload-artifact@v4
         with:
           name: froyo-totoro-images
           path: output/*.img
